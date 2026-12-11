@@ -6,3 +6,6 @@ if type brew &>/dev/null; then
 fi
 
 export PATH="$HOME/.local/bin:$PATH"
+
+# Rust (rustup) — https://rustup.rs/
+[[ -f "$HOME/.cargo/env" ]] && . "$HOME/.cargo/env"

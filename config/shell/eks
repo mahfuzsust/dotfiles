@@ -1,0 +1,129 @@
+# AWS SSO + EKS (api-core) helpers — see "AWS EKS.md".
+# Envs: dev | stage | prod (full profile/context names also accepted).
+# Run `ekshelp` (or <cmd> -h) for usage. Override defaults with EKS_PROFILE_PREFIX / EKS_CONTEXT_PREFIX / EKS_NAMESPACE.
+
+: "${EKS_PROFILE_PREFIX:=api-core}"
+: "${EKS_CONTEXT_PREFIX:=api-core-euc1-k1}"
+: "${EKS_NAMESPACE:=related-likers}"
+
+_eks_env() {
+  case "$1" in
+    dev|development) print dev ;;
+    stage|stg|staging) print stage ;;
+    prod|production) print prod ;;
+    *) return 1 ;;
+  esac
+}
+
+# env -> kube context (passes through anything that isn't a known env)
+_eks_ctx() {
+  case "$(_eks_env "$1")" in
+    dev) print "$EKS_CONTEXT_PREFIX-development" ;;
+    stage) print "$EKS_CONTEXT_PREFIX-staging" ;;
+    prod) print "$EKS_CONTEXT_PREFIX-production" ;;
+    *) print -- "$1" ;;
+  esac
+}
+
+# @help ekshelp | overview of awsl / ke / kro / k9e (each also takes -h)
+ekshelp() {
+  cat <<HELP
+AWS SSO + EKS helpers   env: dev | stage | prod   default ns: $EKS_NAMESPACE
+
+  awsl [env|profile]                 aws sso login --profile $EKS_PROFILE_PREFIX-<env>; exports AWS_PROFILE
+                                     (no arg: fzf pick from aws configure list-profiles)
+  ke  <env> [ns] <kubectl args...>   kubectl --context <ctx> --namespace <ns> ...
+  kro <env> [ns] <action> [name] [args...]
+        actions: list | get | status | watch | restart | undo (rollback) | promote | abort
+        no name → fzf pick rollout; restart/undo/abort confirm on production
+  k9e <env> [ns] [--rw]              k9s (readonly unless --rw)
+
+Contexts: $EKS_CONTEXT_PREFIX-{development,staging,production}
+Examples:
+  awsl dev
+  ke dev get pods -o wide            ke dev logs <pod> --tail=100
+  kro dev list                       kro dev get
+  kro prod undo my-app --to-revision=2
+  k9e stage other-ns
+HELP
+}
+
+_eks_wants_help() { [[ "$1" == -h || "$1" == --help || "$1" == help ]]; }
+
+# @help awsl [dev|stage|prod|profile] | aws sso login for api-core profile (no arg: fzf pick)
+awsl() {
+  _eks_wants_help "$1" && { echo "usage: awsl [dev|stage|prod|<profile>]  — aws sso login + export AWS_PROFILE (no arg: fzf pick)"; return; }
+  local p="$1" e
+  if [[ -z "$p" ]]; then
+    p="$(aws configure list-profiles 2>/dev/null | fzf --prompt='aws profile> ' --height=40% --reverse)" || return 1
+  elif e="$(_eks_env "$p")"; then
+    p="$EKS_PROFILE_PREFIX-$e"
+  fi
+  aws sso login --profile "$p" && export AWS_PROFILE="$p"
+}
+
+# @help ke <env> [ns] <kubectl args> | kubectl with env context + namespace, e.g. ke dev get pods
+ke() {
+  _eks_wants_help "$1" && set --
+  (( $# >= 2 )) || { echo "usage: ke <env> [namespace] <kubectl args...>" >&2; return 1; }
+  local ctx="$(_eks_ctx "$1")" ns="$EKS_NAMESPACE"
+  shift
+  # second arg is a namespace unless it looks like a kubectl verb
+  case "$1" in
+    get|describe|logs|top|exec|port-forward|delete|apply|edit|rollout|scale|events|argo|-*) ;;
+    *) ns="$1"; shift ;;
+  esac
+  kubectl --context "$ctx" --namespace "$ns" "$@"
+}
+
+# @help kro <env> [ns] <list|get|status|restart|undo|watch|promote|abort> [name] [args] | argo rollouts (no name: fzf pick)
+kro() {
+  _eks_wants_help "$1" && set --
+  (( $# >= 2 )) || {
+    echo "usage: kro <env> [namespace] <list|get|status|restart|undo|watch|promote|abort> [rollout] [extra args]" >&2
+    echo "  e.g. kro dev get · kro prod related-likers undo my-app --to-revision=2" >&2
+    return 1
+  }
+  local ctx="$(_eks_ctx "$1")" ns="$EKS_NAMESPACE" action name
+  shift
+  case "$1" in
+    list|ls|get|status|restart|undo|rollback|watch|promote|abort|history) ;;
+    *) ns="$1"; shift ;;
+  esac
+  action="$1"; shift
+  local -a k=(--context "$ctx" --namespace "$ns")
+
+  case "$action" in
+    list|ls) kubectl argo rollouts list rollouts "${k[@]}" "$@"; return ;;
+    rollback) action=undo ;;
+    watch) action=get; set -- "$@" --watch ;;
+  esac
+
+  if [[ -n "$1" && "$1" != -* ]]; then
+    name="$1"; shift
+  else
+    name="$(kubectl get rollouts "${k[@]}" -o name 2>/dev/null | sed 's|.*/||' \
+      | fzf --prompt="rollout ($ctx/$ns)> " --height=40% --reverse)" || return 1
+  fi
+
+  case "$action" in
+    get|history) kubectl argo rollouts get rollout "$name" "${k[@]}" "$@" ;;
+    restart|undo|abort)
+      [[ "$ctx" == *production* ]] && { read -q "?$action $name in $ctx/$ns? [y/N] " || { echo; return 1; }; echo; }
+      kubectl argo rollouts "$action" "$name" "${k[@]}" "$@" ;;
+    *) kubectl argo rollouts "$action" "$name" "${k[@]}" "$@" ;;
+  esac
+}
+
+# @help k9e <env> [ns] [--rw] | k9s on env context (readonly unless --rw)
+k9e() {
+  if [[ -z "$1" ]] || _eks_wants_help "$1"; then
+    echo "usage: k9e <env> [namespace] [--rw]  — k9s on env context (readonly unless --rw)" >&2
+    return 1
+  fi
+  local ctx="$(_eks_ctx "$1")" ns="$EKS_NAMESPACE" ro=--readonly
+  shift
+  [[ -n "$1" && "$1" != -* ]] && { ns="$1"; shift; }
+  [[ "$1" == --rw ]] && { ro=; shift; }
+  k9s --context "$ctx" -n "$ns" ${ro:+$ro} "$@"
+}

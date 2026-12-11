@@ -112,6 +112,11 @@ fi
 
 dotinstall_spin "Applying dotfiles configuration…" dotinstall_apply_configuration
 
+chmod +x "$DOTFILES_DIR/config/rust/install.sh"
+if ! dotinstall_spin "Installing Rust (rustup)…" "$DOTFILES_DIR/config/rust/install.sh"; then
+    echo "Rust install had failures; continuing" >&2
+fi
+
 chmod +x "$DOTFILES_DIR/config/mise/install.sh"
 if ! dotinstall_spin "Installing mise tools…" "$DOTFILES_DIR/config/mise/install.sh"; then
     echo "mise install had failures; continuing" >&2

@@ -305,6 +305,7 @@ What it does:
 | `bat` | `batman --export-env` for highlighted `man` (see bat-extras below) |
 | `git` | Git aliases and helpers (`gs`, `gco`, `gn`, `gac`, `gpr`, `grb`, …) |
 | `github` | `GITHUB_USERNAME` from install (`~/.config/dotfiles/github.env`) |
+| `eks` | AWS SSO + EKS helpers (`awsl`, `ke`, `kro`, `k9e`, `ekshelp`) — see below |
 | `notes` | `NOTES_DIR` from install (`~/.config/dotfiles/notes.env`) |
 | `dotinstall` | `dotinstall` → `~/dotfiles/install.sh` |
 | `s` / `open-project` / … | other helpers |
@@ -325,6 +326,26 @@ What it does:
 | `grbm` | `git rebase origin/main --autostash` only (no push) |
 | `gac`, `gpr`, `gprm`, `greview`, `gclean` | `~/.config/git/*` scripts |
 | `gm`, `gcl`, `gl`, `gt`, `gtp`, `gcp`, `grb` | merge, clone, log, tags, cherry-pick; `grb` → `git rebase -i --autostash` for commits since this branch was created |
+
+**EKS module (`config/shell/eks`)** — AWS SSO login + kubectl / Argo Rollouts / k9s with the context and namespace filled in. Env is `dev` / `stage` / `prod` (maps to profile `api-core-<env>` and context `api-core-euc1-k1-{development,staging,production}`). Namespace is optional and defaults to `related-likers`. Run `ekshelp`, or `<cmd> -h`, for usage.
+
+| Command | Purpose |
+|---------|---------|
+| `awsl [env\|profile]` | `aws sso login --profile api-core-<env>` and export `AWS_PROFILE`; no arg → fzf pick from `aws configure list-profiles` |
+| `ke <env> [ns] <kubectl args>` | `kubectl --context … --namespace …` (e.g. `ke dev get pods -o wide`, `ke dev logs <pod> --tail=100`) |
+| `kro <env> [ns] list` | `kubectl argo rollouts list rollouts` |
+| `kro <env> [ns] <get\|status\|watch\|restart\|undo\|promote\|abort> [name] [args]` | Argo Rollouts action; no name → fzf pick rollout; `restart` / `undo` / `abort` ask to confirm on production; `rollback` = `undo` |
+| `k9e <env> [ns] [--rw]` | `k9s` on that context (`--readonly` unless `--rw`) |
+| `ekshelp` | overview + examples |
+
+```sh
+awsl dev
+kro dev get                            # pick rollout, see revisions
+kro prod undo my-app --to-revision=2   # confirm prompt on production
+k9e stage other-ns
+```
+
+Override defaults with `EKS_PROFILE_PREFIX`, `EKS_CONTEXT_PREFIX`, `EKS_NAMESPACE` (export them before the shell modules load). Requires `aws-cli`, `kubectl`, `argo-rollouts`, `fzf` (all in mise) and `k9s` (not installed by these dotfiles).
 
 **`s` / `se`**
 
